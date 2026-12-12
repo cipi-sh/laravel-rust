@@ -1,0 +1,114 @@
+name: Test and deploy
+
+on:
+    push:
+        branches: [main]
+    pull_request:
+    workflow_dispatch:
+
+permissions:
+    contents: read
+
+concurrency:
+    group: ${{ github.workflow }}-${{ github.ref }}
+    cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+    rust:
+        name: Rust
+        runs-on: ubuntu-latest
+        services:
+            mariadb:
+                image: mariadb:11.8
+                env:
+                    MARIADB_ROOT_PASSWORD: password
+                    MARIADB_DATABASE: testing
+                ports:
+                    - 3306:3306
+                options: >-
+                    --health-cmd "healthcheck.sh --connect --innodb_initialized"
+                    --health-interval 5s
+                    --health-timeout 5s
+                    --health-retries 20
+        env:
+            CARGO_TERM_COLOR: always
+            CARGO_INCREMENTAL: 0
+            CARGO_BUILD_BUILD_DIR: '{workspace-root}/target'
+            DB_CONNECTION: mariadb
+            DATABASE_URL: mariadb://root:password@127.0.0.1:3306/testing
+        steps:
+            - uses: actions/checkout@v7
+
+            - uses: dtolnay/rust-toolchain@stable
+              with:
+                  components: rustfmt, clippy
+
+            - name: Check formatting
+              run: cargo fmt --check
+
+            - uses: Swatinem/rust-cache@v2
+              with:
+                  cache-on-failure: true
+
+            - name: Lint
+              run: cargo clippy --all-targets -- -D warnings
+
+            - name: Test
+              run: cargo test
+
+    frontend:
+        name: Frontend
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@v7
+
+            - uses: actions/setup-node@v7
+              with:
+                  node-version: 24
+                  cache: npm
+
+            - run: npm ci
+
+            - name: Typecheck
+              run: npm run types:check
+
+            - name: Lint and format
+              run: npm run check
+
+            - name: Build assets
+              run: npm run build
+
+    deploy:
+        name: Deploy with Cipi
+        needs: [rust, frontend]
+        # Runs on pushes to main (and by hand) once the variable CIPI_APP exists: see the README, "Deploy from GitHub Actions"...
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && vars.CIPI_APP != ''
+        runs-on: ubuntu-latest
+        environment: production
+        concurrency:
+            group: cipi-deploy-production
+            cancel-in-progress: false
+        env:
+            CIPI_APP: ${{ vars.CIPI_APP }}
+            HEALTH_URL: ${{ vars.HEALTH_URL }}
+            CIPI_DEPLOY_VIA: ${{ vars.CIPI_DEPLOY_VIA || 'api' }}
+            CIPI_DEPLOY_TIMEOUT: ${{ vars.CIPI_DEPLOY_TIMEOUT || '45' }}
+            CIPI_API_URL: ${{ secrets.CIPI_API_URL }}
+            CIPI_API_TOKEN: ${{ secrets.CIPI_API_TOKEN }}
+            SERVER_HOST: ${{ secrets.SERVER_HOST }}
+        steps:
+            - uses: actions/checkout@v7
+
+            - name: Set up SSH
+              if: env.CIPI_DEPLOY_VIA == 'ssh'
+              env:
+                  SERVER_SSH_KEY: ${{ secrets.SERVER_SSH_KEY }}
+                  SERVER_KNOWN_HOSTS: ${{ secrets.SERVER_KNOWN_HOSTS }}
+              run: |
+                  mkdir -p ~/.ssh && chmod 700 ~/.ssh
+                  printf '%s\n' "$SERVER_SSH_KEY" > ~/.ssh/id_ed25519
+                  chmod 600 ~/.ssh/id_ed25519
+                  printf '%s\n' "$SERVER_KNOWN_HOSTS" > ~/.ssh/known_hosts
+
+            - name: Deploy, check, roll back if unhealthy
+              run: bash .github/cipi-deploy.sh

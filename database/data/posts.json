@@ -1,0 +1,98 @@
+[
+    {
+        "title": "Hello from Cipi",
+        "slug": "hello-from-cipi",
+        "excerpt": "This blog is a demo: the same small app, built eight times on eight stacks, each one deployed by Cipi on a plain Ubuntu VPS.",
+        "body": "This blog is a demo. The same small application — a list of posts, a page for each one and an admin area to write them — exists in eight repositories, each built on a different stack: Laravel on PHP-FPM, Laravel with Octane, Laravel with PHP's JIT, Laravel Rust, Laravel Go, Symfony, WordPress and a Next.js app rendered on the server.\n\nEvery version is deployed the same way: a Git repository, `sudo cipi app create`, `sudo cipi deploy`. Cipi takes care of the rest — the Linux user, the database, Nginx, HTTPS, the releases folder and the switch that puts a new release online without dropping a request.\n\n## What to look for\n\nOpen the footer of any page: it tells you which stack served it. Sign in to the admin area — every edition has one, except the Next.js one, whose posts come from a seeder — and the dashboard shows the runtime too. Then compare the repositories: the pages look the same, the data is the same, and the README of each one walks you from an empty server to a live site.\n\nIf something here helps you, the code is yours to copy. It is MIT licensed, like Cipi itself.",
+        "published": true,
+        "days_ago": 0
+    },
+    {
+        "title": "Zero-downtime deploys, explained",
+        "slug": "zero-downtime-deploys-explained",
+        "excerpt": "A new release is built next to the live one, and a single symlink swap puts it online. Here is what happens during those few seconds.",
+        "body": "A deploy that replaces files in place has a window where the site is half old and half new. A request that lands in that window can load a class that no longer exists, or a view that expects a column the database does not have yet.\n\nCipi avoids the window altogether. Every deploy clones the commit into a new folder under `releases/`, links the shared `.env` and storage into it, installs the dependencies, builds the assets and runs the migrations — all while the previous release keeps serving traffic.\n\n## The switch\n\nWhen the new release is ready, `current` is pointed at it in one step. A request is answered by the old release or by the new one, never by a mix of the two. PHP-FPM resolves the real path of each request, so OPcache never confuses two releases.\n\n## When something fails\n\nIf Composer, the build or a migration fails, nothing was switched: the old release is still live and the deploy simply reports the error. And if the new release is live but unhealthy, `sudo cipi deploy blog --rollback` points `current` back at the previous folder in a second.",
+        "published": true,
+        "days_ago": 2
+    },
+    {
+        "title": "One app, one Linux user",
+        "slug": "one-app-one-linux-user",
+        "excerpt": "Every app on a Cipi server runs as its own user, with its own PHP pool and its own database. A compromised plugin stays where it is.",
+        "body": "Shared hosting taught a generation of developers that one hacked site can take the whole server with it. The reason is simple: every site ran as the same user, so every site could read every other site's files.\n\nOn a Cipi server each app is a cell of its own. It gets a Linux user, a home folder only that user can read, a PHP-FPM pool that runs as that user, a database user that can see only its database, and — when you want one — a Valkey instance of its own.\n\n## Why it matters\n\nIsolation is what lets a Laravel API, a WordPress marketing site and a Symfony back office share one VPS without sharing their secrets. A vulnerable plugin can damage its own site; it cannot read the `.env` of the app next door.\n\nIt also keeps operations simple: logs, cron jobs, limits and backups are per app, so you always know what belongs to what.",
+        "published": true,
+        "days_ago": 4
+    },
+    {
+        "title": "Blue/green releases for compiled apps",
+        "slug": "blue-green-releases-for-compiled-apps",
+        "excerpt": "Laravel Rust and Laravel Go apps compile to a single binary. Cipi starts the new one beside the old one and moves Nginx only when it answers.",
+        "body": "A Laravel Rust or Laravel Go application is not a folder of PHP files: it is one binary that serves HTTP by itself. Swapping a symlink is not enough, because the old process keeps running the old code until it is stopped.\n\nSo Cipi gives these apps two slots, blue and green, each on its own port on localhost. A deploy builds the binary — `cargo build --release` or `go build` — runs the migrations, and starts the new release on the idle slot.\n\n## The health route\n\nThe new process has to answer on `/up` before it gets any traffic. When it does, Nginx is pointed at it and reloaded gracefully, and the old process gets time to finish the requests it already has. If it never answers, it is stopped and the old release keeps serving: the deploy fails with nothing published.\n\nThe queue worker and the scheduler follow the release, so background jobs always run the code they were compiled with.",
+        "published": true,
+        "days_ago": 6
+    },
+    {
+        "title": "Octane on FrankenPHP: keep Laravel warm",
+        "slug": "octane-on-frankenphp",
+        "excerpt": "Octane boots your application once and keeps it in memory. With Cipi it runs on a pinned FrankenPHP build, next to PHP-FPM apps.",
+        "body": "A classic PHP request starts from nothing: the framework boots, the service container is built, the configuration is loaded, and only then does your code run. Octane removes that cost by booting the application once and serving many requests from memory.\n\nCipi runs Octane on FrankenPHP. Each Octane app gets its own FrankenPHP binary, pinned, so a deploy never changes the PHP version by surprise. Supervisor keeps the server running and restarts it on every new release.\n\n## No 502 during a deploy\n\nWhile Octane restarts, Nginx sends requests to the app's PHP-FPM pool, on the same release. Visitors never notice the restart.\n\n## Mind the state\n\nA long-lived process keeps what you put in static properties and singletons. Keep request data out of them, and Octane is mostly a matter of turning it on: `sudo cipi app create --octane`, or `sudo cipi app convert blog --to=octane` for an app you already have.",
+        "published": true,
+        "days_ago": 9
+    },
+    {
+        "title": "Does PHP's JIT help a web app?",
+        "slug": "does-php-jit-help-a-web-app",
+        "excerpt": "The JIT compiles hot code to machine code. It shines on CPU-bound work and does little for requests that wait on the database.",
+        "body": "PHP has shipped a just-in-time compiler since version 8.0. With OPcache already caching the compiled opcodes, the JIT goes one step further and turns the hottest paths into machine code.\n\nThe honest answer to the question in the title is: it depends on the work. A typical page spends most of its time waiting on the database and on the network, and the JIT cannot make waiting faster. Code that crunches numbers — image processing, reports over large collections, heavy templating, simulations — is where it pays off.\n\n## Measure it\n\nCipi turns the JIT on for one app at a time and checks that PHP still starts before it keeps the setting:\n\n`sudo cipi app jit blog on`\n\nThe JIT edition of this blog has a small CPU benchmark in its admin area, so you can run it before and after and see the difference on your own server.",
+        "published": true,
+        "days_ago": 12
+    },
+    {
+        "title": "Server settings in Git with cipi.yml",
+        "slug": "server-settings-in-git-with-cipi-yml",
+        "excerpt": "Workers, cron, PHP settings, health checks and backups can live in a cipi.yml next to your code, reviewed and versioned like the rest.",
+        "body": "The settings of a server tend to live in someone's memory: which PHP limits the app needs, how many queue workers it runs, which cron jobs keep it healthy. `cipi.yml` puts them in the repository instead.\n\nThe file ships with every release. `sudo cipi yml plan blog` lists exactly what would change on the server, and `sudo cipi yml apply blog` applies it as one transaction — all the changes, or none of them. Turn on `sudo cipi yml auto blog on` and the plan is applied after every successful deploy.\n\n## What it cannot do\n\nThe file can describe the app; it cannot take over the server. Passwords never live in it, server-wide settings are out of its reach, and an invalid file blocks the plan instead of half-applying.\n\nEvery repository of this demo has a `cipi.yml`: open it to see what each stack needs.",
+        "published": true,
+        "days_ago": 15
+    },
+    {
+        "title": "Push to deploy, or a pipeline?",
+        "slug": "push-to-deploy-or-a-pipeline",
+        "excerpt": "A webhook deploys every push in seconds. A CI pipeline runs the tests first. Most teams end up using both.",
+        "body": "Cipi can deploy on every push through its own webhook: GitHub calls the server, the server pulls the branch and builds a release. Nothing to install in the app, and feedback within a minute.\n\nA pipeline puts your tests in front of the deploy. GitHub Actions installs the dependencies and runs the suite; only when it is green does it ask the server to deploy — over the Cipi API with a token that can do nothing but deploy, or over SSH.\n\n## Pick one per app\n\nIf both are active, every push deploys twice and the second deploy hits the lock. Turn the webhook off for apps that deploy from CI.\n\nEach repository of this demo ships a workflow in `.github/workflows/deploy.yml`: tests on every push and pull request, a deploy on `main` once you add two secrets, and a rollback if the new release does not answer.",
+        "published": true,
+        "days_ago": 19
+    },
+    {
+        "title": "The fastest PHP is no PHP",
+        "slug": "the-fastest-php-is-no-php",
+        "excerpt": "For pages that are the same for every visitor, Nginx can answer from its page cache without starting PHP at all.",
+        "body": "OPcache and the JIT make PHP faster, but they still run PHP. For a blog post that looks the same to every anonymous visitor, the quickest answer is the one Nginx gives from its own cache.\n\n`sudo cipi cache blog on` turns on the page cache for one app. Signed-in users, forms, carts and responses that set cookies are never cached, so the admin area keeps working as usual.\n\n## Purging what changed\n\nA cache is only useful if it never shows stale content. For WordPress, the Cipi Cache plugin purges exactly the pages a change touches: the post, its categories, the home page and the feeds. For Laravel and plain PHP, the `cipi/cache` package does the same from your code.\n\nThe WordPress edition of this blog ships with the plugin already in place.",
+        "published": true,
+        "days_ago": 23
+    },
+    {
+        "title": "Backups you can actually restore",
+        "slug": "backups-you-can-actually-restore",
+        "excerpt": "A backup is a file. A restore is a plan. Cipi keeps both close: local by default, S3 or SFTP when you want them off the server.",
+        "body": "Everyone has backups until the day they need one. The questions that matter are boring ones: how often, where, how long are they kept, and has anyone ever restored one?\n\nCipi backs up each app's database and its shared files, on a schedule you choose — as often as every thirty minutes. The default destination is local; an S3 bucket or an SFTP server, such as a storage box, are destinations of equal standing.\n\n## Encrypted, and in Git\n\nBackups can be encrypted before they leave the server, and the profiles can live in `cipi.yml`, so the backup policy is reviewed like code.\n\nThe code itself is not part of a backup: it comes back from Git. That is one more reason to deploy from a repository — which every app in this demo does.",
+        "published": true,
+        "days_ago": 28
+    },
+    {
+        "title": "A preview for every branch",
+        "slug": "a-preview-for-every-branch",
+        "excerpt": "Point one wildcard record at the server, and every branch can get its own URL, database and HTTPS certificate.",
+        "body": "Reviewing a pull request from screenshots is guesswork. Reviewing it on a live URL is not.\n\nWith one wildcard DNS record pointed at the server, Cipi can create a preview of any branch: a copy of the app with its own subdomain, its own database and its own certificate. When the branch is deleted, the preview goes with it.\n\n## Lighter than production\n\nA preview reads `cipi-preview.yml` when the repository has one, so it can run fewer workers and skip the scheduled jobs that only production needs.\n\nIt is the same machinery as everything else: a release, a switch, HTTPS. Only the lifetime is shorter.",
+        "published": true,
+        "days_ago": 34
+    },
+    {
+        "title": "Draft: notes for the next release",
+        "slug": "draft-notes-for-the-next-release",
+        "excerpt": "An unpublished post, to show how drafts look in the admin area. Visitors never see it.",
+        "body": "This post is a draft. It appears in the admin area with its status, and the public pages leave it out.\n\nPublish it from the editor to see it appear on the home page — and, on the WordPress edition with the page cache on, to see the cache purged for you.",
+        "published": false,
+        "days_ago": 0
+    }
+]

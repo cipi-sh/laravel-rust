@@ -1,0 +1,30 @@
+# Server settings for this app, kept in Git next to the code.
+#
+#   sudo cipi yml validate blog    # check the file
+#   sudo cipi yml plan blog        # what would change on the server
+#   sudo cipi yml apply blog       # apply it, all or nothing
+#   sudo cipi yml auto blog on     # apply it after every successful deploy
+#
+# Docs: https://cipi.sh/docs/yml
+version: 1
+
+# A Laravel Rust app is built and switched like a Node server app:
+# the frontend build, its Node version and the route a new release must answer on.
+node:
+  version: 24
+  build: "npm run build"
+  health_path: "/up"
+
+deploy:
+  branch: main
+  keep_releases: 5
+  predeploy_snapshot: true   # dump the database before each deploy
+  build_timeout: 3600        # the first cargo build compiles every crate: give it an hour
+  step_timeout: 600
+
+# Probed every 5 minutes and after every deploy. The URL must be one of the
+# app's domains: uncomment it with yours.
+# health:
+#   url: "https://blog.example.com/up"
+#   expect: 200
+#   rollback_on_unhealthy: true
